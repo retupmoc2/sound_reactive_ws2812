@@ -9,6 +9,7 @@
 // Avoid ESP32-S3 strapping pins and pins already used by USB/JTAG/PSRAM/flash on your board.
 static constexpr uint8_t LED_DATA_PIN = 5;
 static constexpr uint8_t MIC_ADC_PIN  = 13;     // ADC-capable pin connected to MAX4466 OUT
+static constexpr uint8_t NOISE_GATE_ABOVE_FLOOR_PIN = 12; // ADC-capable pin connected to a potentiometer for adjusting the noise gate threshold
 
 static constexpr uint16_t LED_COUNT = 10;
 static constexpr uint8_t LED_BRIGHTNESS = 80;
@@ -54,7 +55,11 @@ static constexpr float AGC_ATTACK = 0.25f;
 static constexpr float AGC_RELEASE = 0.004f;
 
 // Noise gate: how far above the learned noise floor a sound must be before it lights LEDs.
-static constexpr float NOISE_GATE_ABOVE_FLOOR = 8.0f;
+static constexpr float NOISE_GATE_ABOVE_FLOOR_DEFAULT = 100.0f;
+static constexpr float NOISE_GATE_ABOVE_FLOOR_MIN = 0.0f;
+static constexpr float NOISE_GATE_ABOVE_FLOOR_MAX = 200.0f;
+static constexpr time_t NOISE_GATE_ADJUSTMENT_FREQUENCY_MS = 500; // How often to read the potentiometer and adjust the noise gate threshold.
+static constexpr bool ADJUSTABLE_NOISE_GATE = false; // Set to false if not using a potentiometer to adjust the noise gate threshold.
 
 // Smoothing prevents LED flicker. Larger = more responsive, smaller = smoother/slower.
 static constexpr float VOLUME_SMOOTHING = 0.30f;

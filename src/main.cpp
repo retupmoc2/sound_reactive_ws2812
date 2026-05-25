@@ -2,7 +2,9 @@
 #include <FastLED.h>
 #include "AppConfig.h"
 #include "SoundLevelMeter.h"
+#include "Common.h"
 
+Common common;
 CRGB leds[LED_COUNT];
 
 SoundLevelMeter soundMeter;
@@ -48,7 +50,7 @@ void printDebug(uint16_t peakToPeak, float noiseFloor, float signalMax, float no
 
     lastPrintMs = nowMs;
 
-    const float signal = max(0.0f, static_cast<float>(peakToPeak) - noiseFloor - NOISE_GATE_ABOVE_FLOOR);
+    const float signal = max(0.0f, static_cast<float>(peakToPeak) - noiseFloor - soundMeter.readAdjustedNoiseGateAboveFloor());
 
     Serial.print("peakToPeak=");    Serial.print(peakToPeak);
     Serial.print(" floor=");        Serial.print(noiseFloor, 1);
@@ -87,8 +89,14 @@ void loop()
     float noiseFloor = 0.0f;
     float signalMax = 0.0f;
 
-    const float normalizedLevel =
-        soundMeter.readNormalizedLevel(peakToPeak, noiseFloor, signalMax);
+    static time_t lastNoiseGateAdjustmentTime = 0;
+    if (common.timeToRun(lastNoiseGateAdjustmentTime, NOISE_GATE_ADJUSTMENT_FREQUENCY_MS))
+    {
+        float adjustedNoiseGate = soundMeter.readAdjustedNoiseGateAboveFloor();
+        Serial.print("Adjusted noise gate threshold: "); Serial.println(adjustedNoiseGate, 1);
+    }
+
+    const float normalizedLevel = soundMeter.readNormalizedLevel(peakToPeak, noiseFloor, signalMax);
 
     static uint32_t lastLedUpdateMs = 0;
 

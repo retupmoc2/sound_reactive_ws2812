@@ -9,6 +9,7 @@ void SoundLevelMeter::begin()
     // 11 dB attenuation supports a wider input voltage range on ESP32 ADC pins.
     // The MAX4466 is powered from 3.3V, so its output is safe for the ESP32 ADC.
     analogSetPinAttenuation(MIC_ADC_PIN, ADC_11db);
+    analogSetPinAttenuation(NOISE_GATE_ABOVE_FLOOR_PIN, ADC_11db);
 
     _noiseFloor = AGC_INITIAL_NOISE_FLOOR;
     _signalMax = AGC_INITIAL_SIGNAL_MAX;
@@ -33,6 +34,33 @@ uint16_t SoundLevelMeter::readPeakToPeak()
     return maxSample - minSample;
 }
 
+// Sets the noise gate threshold based on the potentiometer reading.
+float SoundLevelMeter::readAdjustedNoiseGateAboveFloor()
+{
+    if (!ADJUSTABLE_NOISE_GATE) return NOISE_GATE_ABOVE_FLOOR_DEFAULT; // If not using a potentiometer, just return the current threshold.
+
+    // Update the noise gate threshold based on the potentiometer reading.
+    float noiseGateAboveFloorRaw = static_cast<float>(analogRead(NOISE_GATE_ABOVE_FLOOR_PIN));
+
+    Serial.print("Raw noise gate potentiometer reading: "); Serial.println(noiseGateAboveFloorRaw, 1);
+
+    _noiseGateAboveFloor =
+        NOISE_GATE_ABOVE_FLOOR_MIN +
+        (noiseGateAboveFloorRaw / 4095.0f) *
+        (NOISE_GATE_ABOVE_FLOOR_MAX - NOISE_GATE_ABOVE_FLOOR_MIN);
+
+    if (_noiseGateAboveFloor < 0.0f)
+    {
+        _noiseGateAboveFloor = 0.0f;
+    }
+    else if (_noiseGateAboveFloor > static_cast<float>(ADC_MAX_VALUE))
+    {
+        _noiseGateAboveFloor = static_cast<float>(ADC_MAX_VALUE);
+    }
+
+    return _noiseGateAboveFloor;
+}
+
 /*
  * This method performs the following steps:
     * 1. Reads the peak-to-peak value from the microphone.
@@ -48,9 +76,11 @@ float SoundLevelMeter::readNormalizedLevel(uint16_t &peakToPeakOut, float &noise
     const uint16_t peakToPeak = readPeakToPeak();
     peakToPeakOut = peakToPeak;
 
-    updateNoiseFloor(static_cast<float>(peakToPeak));
+    // Get the new noise floor estimate based on the latest peak-to-peak reading. 
+    // This is part of the AGC algorithm to adapt to changing sound levels.
+    updateNoiseFloor(static_cast<float>(peakToPeak));  
 
-    float signalAboveFloor = static_cast<float>(peakToPeak) - _noiseFloor - NOISE_GATE_ABOVE_FLOOR;
+    float signalAboveFloor = static_cast<float>(peakToPeak) - _noiseFloor - _noiseGateAboveFloor;
     if (signalAboveFloor < 0.0f)
     {
         signalAboveFloor = 0.0f;
