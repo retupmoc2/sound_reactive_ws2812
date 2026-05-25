@@ -3,14 +3,21 @@ This is a PlatformIO / VS Code project for driving a WS2812/WS2812B LED strip fr
 
 It's a pretty simple project written by ChatGPT and me. I described what I wanted, and it generated great starting code in less than 2 minutes. I took that output, began tweaking it, and it's working pretty well in my limited testing.
 
-The display behaves like a proportional audio level meter:
+## Features
 
-- Low levels light the first part of the strip green.
-- Medium levels extend into the yellow region.
-- High levels extend into the red region.
-- The number of lit LEDs is proportional to the current normalized sound level.
+- **Proportional audio level meter display** — Displays sound levels as a proportional bar graph on the LED strip:
+  - Low levels light the first part of the strip green
+  - Medium levels extend into the yellow region
+  - High levels extend into the red region
+  - The number of lit LEDs is proportional to the current normalized sound level
 
-This version includes automatic gain control (AGC), so it adapts to the room noise level instead of requiring a fixed maximum sound value.
+- **Automatic gain control (AGC)** — Adapts to room noise levels instead of requiring a fixed maximum sound value. The firmware tracks a "noise floor" (quiet-room baseline) and dynamically adjusts the sensitivity range
+
+- **Adjustable noise gate** — Optional potentiometer-based control to filter out background noise and prevent unwanted LED activity at low volumes (can be disabled if not using a potentiometer)
+
+- **Volume smoothing** — Configurable exponential smoothing prevents LED flicker for natural-looking transitions
+
+- **Serial debug output** — Detailed telemetry including peak-to-peak values, noise floor estimates, signal levels, and normalized output for troubleshooting
 
 ---
 
@@ -34,23 +41,25 @@ I haven't had a need for a level shifter with any of the strips I've ever used, 
 
 ## Default wiring
 
-The current pin definitions are in `include/AppConfig.h`.
+The current pin definitions are in [include/AppConfig.h](include/AppConfig.h).
 
-| ESP32-S3 pin | Connection |
-|---|---|
-| GPIO5 | WS2812 DIN, preferably through a 330–470 ohm resistor |
-| GPIO13 | MAX4466 OUT |
-| 3.3V | MAX4466 VCC |
-| GND | MAX4466 GND |
-| 5V external supply + | WS2812 +5V |
-| External supply GND | WS2812 GND and ESP32 GND |
+| ESP32-S3 pin | Connection | Notes |
+|---|---|---|
+| GPIO5 | WS2812 DIN | Preferably through a 330–470 ohm resistor |
+| GPIO13 | MAX4466 OUT | Microphone audio signal (ADC-capable) |
+| GPIO12 | Potentiometer output | For adjustable noise gate (optional) |
+| 3.3V | MAX4466 VCC | Microphone power |
+| GND | MAX4466 GND | Microphone ground |
+| 5V external supply + | WS2812 +5V | LED strip power |
+| External supply GND | WS2812 GND and ESP32 GND | Shared ground |
 
 Important wiring notes:
 
-- The MAX4466 OUT signal should connect only to the ADC input pin.
-- The WS2812 DIN signal should connect only to the LED data pin.
+- The MAX4466 OUT signal should connect only to the ADC input pin (GPIO13).
+- The WS2812 DIN signal should connect only to the LED data pin (GPIO5).
 - The ESP32, microphone module, and LED strip power supply must share ground.
-- Do not power a long LED strip from the ESP32 board's 5V pin.
+- Do not power a long LED strip from the ESP32 board's 5V pin — use an external 5V supply.
+- If using an adjustable noise gate, connect a potentiometer to GPIO12 (0–3.3V range).
 
 ---
 
@@ -86,24 +95,61 @@ LEDs 8-10  red
 
 ---
 
-## Automatic gain control
+## Automatic Gain Control (AGC)
 
-The firmware samples the microphone output for a short window and calculates a peak-to-peak value.
+The firmware samples the microphone output for a short window (default 20 ms) and calculates a peak-to-peak value. It then tracks two moving values that adapt during runtime:
 
-It then tracks two moving values:
+1. **Noise floor** — the quiet-room baseline peak-to-peak value, which learns how quiet the environment is
+2. **Signal max** — the current loud reference above the noise floor, which learns how loud typical sounds are
 
-1. `noiseFloor` — the quiet-room baseline.
-2. `agcMax` — the current loud reference above the noise floor.
+### AGC Algorithm
 
 The normalized LED level is calculated conceptually like this:
 
-```cpp
-level = (peakToPeak - noiseFloor - noiseGate) / agcMax;
+```
+signal = max(0, peakToPeak - noiseFloor - noiseGate)
+normalizedLevel = signal / signalMax
 ```
 
-The noise floor moves down fairly quickly when the room gets quieter, but rises very slowly when the room gets louder. This keeps speech or music from immediately becoming the new silence level.
+### Tuning AGC Behavior
 
-The AGC maximum rises quickly when a louder sound is detected, then falls slowly as the room quiets down. This lets the meter adapt to both quiet and loud environments.
+All AGC parameters are configurable in [include/AppConfig.h](include/AppConfig.h):
+
+- **NOISE_FLOOR_DECAY_WHEN_QUIETER** — How quickly the noise floor estimate drops when the room gets quieter (default: 0.02). Larger values track quieter rooms faster.
+- **NOISE_FLOOR_RISE_WHEN_LOUDER** — How slowly the noise floor estimate rises when the room gets louder (default: 0.0008). Smaller values prevent loud sounds from being mistaken for silence.
+- **AGC_ATTACK** — How quickly the signal max rises for louder sounds (default: 0.25). Larger values make the display more responsive to peaks.
+- **AGC_RELEASE** — How slowly the signal max falls (default: 0.004). Smaller values keep the display useful as the room quiets.
+- **AGC_MIN_SIGNAL_MAX** — Minimum signal span above noise floor (default: 120.0). Prevents tiny movements from expanding to full scale.
+- **VOLUME_SMOOTHING** — Exponential smoothing factor (default: 0.30). Larger values are more responsive; smaller values create smoother transitions.
+
+---
+
+## Noise Gate Threshold
+
+The firmware includes an optional adjustable noise gate to filter out background noise and control when LEDs begin to light.
+
+### Configuration
+
+In [include/AppConfig.h](include/AppConfig.h):
+
+- **ADJUSTABLE_NOISE_GATE** — Set to `true` to enable potentiometer-based control; `false` to use a fixed threshold
+- **NOISE_GATE_ABOVE_FLOOR_DEFAULT** — Fixed noise gate threshold when not using a potentiometer (default: 100.0)
+- **NOISE_GATE_ABOVE_FLOOR_MIN** — Minimum noise gate value when potentiometer is used (default: 0.0)
+- **NOISE_GATE_ABOVE_FLOOR_MAX** — Maximum noise gate value when potentiometer is used (default: 200.0)
+- **NOISE_GATE_ADJUSTMENT_FREQUENCY_MS** — How often to read the potentiometer (default: 500 ms)
+
+### How It Works
+
+When `ADJUSTABLE_NOISE_GATE = true`, the firmware periodically reads an analog potentiometer on GPIO12 and maps its 0–3.3V range to the minimum and maximum thresholds. This allows real-time adjustment of sensitivity without recompiling.
+
+### Using a Potentiometer
+
+To enable adjustable noise gate:
+
+1. Connect a 10k potentiometer to GPIO12 (wiper), 3.3V, and GND
+2. Set `ADJUSTABLE_NOISE_GATE = true` in [include/AppConfig.h](include/AppConfig.h)
+3. Adjust the potentiometer to control the noise gate threshold in real time
+4. Check the Serial Monitor to see the current threshold value (printed every 500 ms)
 
 ---
 
@@ -117,58 +163,90 @@ You might have to tweak the delay ms for your setup since arbitrary timing adjus
 
 ## Configuration
 
-Open `include/AppConfig.h` to tune the project.
+All tuning parameters are in [include/AppConfig.h](include/AppConfig.h).
 
-Common hardware settings:
+### Hardware Settings
 
 ```cpp
 static constexpr uint8_t LED_DATA_PIN = 5;
-static constexpr uint8_t MIC_ADC_PIN  = 13;
+static constexpr uint8_t MIC_ADC_PIN = 13;
+static constexpr uint8_t NOISE_GATE_ABOVE_FLOOR_PIN = 12;
 static constexpr uint16_t LED_COUNT = 10;
 static constexpr uint8_t LED_BRIGHTNESS = 80;
+static constexpr uint16_t SAMPLE_WINDOW_MS = 20;
 ```
 
-Common audio/AGC settings:
+### AGC and Sensitivity Settings
 
 ```cpp
-static constexpr uint16_t SAMPLE_WINDOW_MS = 20;
+static constexpr float AGC_INITIAL_NOISE_FLOOR = 25.0f;
+static constexpr float AGC_INITIAL_SIGNAL_MAX = 300.0f;
 static constexpr float AGC_MIN_SIGNAL_MAX = 120.0f;
-static constexpr float NOISE_GATE_ABOVE_FLOOR = 8.0f;
+static constexpr float NOISE_FLOOR_DECAY_WHEN_QUIETER = 0.02f;
+static constexpr float NOISE_FLOOR_RISE_WHEN_LOUDER = 0.0008f;
 static constexpr float AGC_ATTACK = 0.25f;
 static constexpr float AGC_RELEASE = 0.004f;
 static constexpr float VOLUME_SMOOTHING = 0.30f;
 ```
 
-Tuning suggestions:
+### Noise Gate Settings
 
-- If LEDs twitch too much in a quiet room, increase `NOISE_GATE_ABOVE_FLOOR`.
-- If the meter too easily jumps to full scale, increase `AGC_MIN_SIGNAL_MAX`.
-- If the display reacts too slowly to loud sounds, increase `AGC_ATTACK` or `VOLUME_SMOOTHING`.
-- If the display stays compressed after a loud sound, increase `AGC_RELEASE` slightly.
-- If the strip is too bright while testing, reduce `LED_BRIGHTNESS`.
+```cpp
+static constexpr float NOISE_GATE_ABOVE_FLOOR_DEFAULT = 100.0f;
+static constexpr float NOISE_GATE_ABOVE_FLOOR_MIN = 0.0f;
+static constexpr float NOISE_GATE_ABOVE_FLOOR_MAX = 200.0f;
+static constexpr bool ADJUSTABLE_NOISE_GATE = false;
+static constexpr time_t NOISE_GATE_ADJUSTMENT_FREQUENCY_MS = 500;
+```
+
+### Tuning Tips
+
+- **LEDs twitch in quiet room** — Increase `NOISE_GATE_ABOVE_FLOOR_DEFAULT` to filter more background noise
+- **Meter jumps to full scale too easily** — Increase `AGC_MIN_SIGNAL_MAX` to require a larger signal span
+- **Display reacts too slowly to loud sounds** — Increase `AGC_ATTACK` or decrease `AGC_RELEASE`
+- **Display stays compressed after a loud sound** — Increase `AGC_RELEASE`
+- **Too much LED flicker** — Increase `VOLUME_SMOOTHING` or `SAMPLE_WINDOW_MS`
+- **Strip too bright during testing** — Reduce `LED_BRIGHTNESS`
 
 ---
 
-## Serial monitor
+## Serial Debug Output
 
-Open the PlatformIO Serial Monitor at 115200 baud.
-
-Debug output looks like this:
+Open the PlatformIO Serial Monitor at 115200 baud. Debug output looks like this:
 
 ```text
 peakToPeak=184 floor=31.2 signal=144.8 agcMax=421.6 level=0.344 lit=21/60
 ```
 
-Field meanings:
+### Field Descriptions
 
-- `peakToPeak`: raw microphone waveform size for the sample window
-- `floor`: learned quiet-room baseline
-- `signal`: sound above the learned floor and noise gate
-- `agcMax`: learned full-scale reference
-- `level`: normalized 0.0 to 1.0 LED level
-- `lit`: number of LEDs currently lit
+- `peakToPeak` — raw microphone waveform peak-to-peak value for the sample window
+- `floor` — learned quiet-room baseline
+- `signal` — sound level above the learned noise floor and noise gate threshold
+- `agcMax` — learned full-scale reference (signal max)
+- `level` — normalized 0.0 to 1.0 LED level
+- `lit` — number of LEDs currently lit out of total
 
-`printDebug(...)` is currently present but not called from `loop()`. Uncomment or add the call in `loop()` when you want serial diagnostics.
+### Adjustable Noise Gate Output
+
+When using an adjustable potentiometer for the noise gate, you'll see additional output:
+
+```text
+Raw noise gate potentiometer reading: 2048.0
+Adjusted noise gate threshold: 125.4
+```
+
+This output appears periodically (every 500 ms by default) and helps you verify the potentiometer is working correctly.
+
+### Enabling Debug Output
+
+Debug output is currently generated by `printDebug()` but not called by default. To enable it, uncomment this line in `loop()` in [src/main.cpp](src/main.cpp):
+
+```cpp
+printDebug(peakToPeak, noiseFloor, signalMax, normalizedLevel);
+```
+
+Adjust `DEBUG_PRINT_MS` in [include/AppConfig.h](include/AppConfig.h) (default: 250 ms) to change how frequently debug info is printed.
 
 ---
 
