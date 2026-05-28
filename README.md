@@ -55,10 +55,10 @@ The current pin definitions are in [include/AppConfig.h](include/AppConfig.h).
 
 Important wiring notes:
 
+- DO NOT power an LED strip with more than a few LEDs from the ESP32 board's 5V pin — use an external 5V supply with adequate current capacity. Adafruit has an excellent guide [here](https://cdn-learn.adafruit.com/downloads/pdf/adafruit-neopixel-uberguide.pdf). 
 - The MAX4466 OUT signal should connect only to the ADC input pin (GPIO13).
 - The WS2812 DIN signal should connect only to the LED data pin (GPIO5).
 - The ESP32, microphone module, and LED strip power supply must share ground.
-- Do not power a long LED strip from the ESP32 board's 5V pin — use an external 5V supply.
 - If using an adjustable noise gate, connect a potentiometer to GPIO12 (0–3.3V range).
 
 ---
